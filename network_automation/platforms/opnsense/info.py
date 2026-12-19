@@ -183,16 +183,22 @@ def _get_uptime(client):
 # Version comparison
 # -------------------------------------------------------
 #
-# OPNsense version strings ("26.1", "26.1.11_10", "26.7") don't fit a
-# clean dotted-semver tuple: the "_10" suffix is a package/build counter,
-# not a patch level, and isn't always present. Two distinct comparisons
-# are needed, matching update() vs upgrade():
+# OPNsense version strings ("26.1", "26.1.11_10", "26.7.11p3", "26.7")
+# don't fit a clean dotted-semver tuple: the "pN" suffix is a hotfix level
+# on top of the patch release (26.7.11p3 = third hotfix of 26.7.11), and
+# the "_10" suffix is a package/build counter, not a patch level; neither
+# is always present; development builds add more (e.g. "26.7.r1", which
+# sorts *before* "26.7"). Ordering arbitrary suffixes generically would
+# silently get pre-releases wrong, so:
 #
+# - extract_version() returns the whole version token, any suffix
+#   included - used by update() to decide whether the version changed
+#   (update never downgrades, so "changed" == "something was installed")
+#   and by extract_discovery_facts() for exact CMDB matching.
 # - normalize_branch()/is_newer_branch() only look at MAJOR.MINOR - used
 #   by upgrade() to decide whether the release branch itself changed.
-# - normalize_version()/is_newer_version() look at the full string - used
-#   by update() to decide whether the version moved forward within the
-#   same branch.
+# - normalize_version()/is_newer_version() order versions with the known
+#   "pN"/"_N" suffixes, for callers that need a real newer/older answer.
 #
 # Neither is used to compare against a caller-supplied exact target
 # version (unlike MikroTik's is_newer_version()) - OPNsense doesn't let a
@@ -203,7 +209,19 @@ def _get_uptime(client):
 # ("OPNsense 26.1.11_10 (amd64)"), not a bare version string, so the
 # version substring must be found rather than matched from position 0.
 _BRANCH_RE = re.compile(r"(\d+)\.(\d+)")
-_VERSION_RE = re.compile(r"(\d+)\.(\d+)(?:\.(\d+))?(?:_(\d+))?")
+_VERSION_RE = re.compile(r"(\d+)\.(\d+)(?:\.(\d+))?(?:p(\d+))?(?:_(\d+))?")
+_VERSION_TOKEN_RE = re.compile(r"\d+\.\d+\S*")
+
+
+def extract_version(version: str) -> str:
+    """
+    Extract the bare version token, any suffix included, from an OPNsense
+    version, e.g. "OPNsense 26.7.11p3 (amd64)" -> "26.7.11p3".
+    """
+    match = _VERSION_TOKEN_RE.search(version)
+    if not match:
+        raise ValueError(f"Cannot parse OPNsense version: {version!r}")
+    return match.group(0)
 
 
 def normalize_branch(version: str) -> tuple[int, int]:
@@ -219,17 +237,24 @@ def is_newer_branch(current_version: str, target_version: str) -> bool:
     return normalize_branch(target_version) > normalize_branch(current_version)
 
 
-def normalize_version(version: str) -> tuple[int, int, int, int]:
+def normalize_version(version: str) -> tuple[int, int, int, int, int]:
     """
-    Extract (major, minor, patch, build) from an OPNsense version, e.g.
-    "OPNsense 26.1.11_10 (amd64)" -> (26, 1, 11, 10). patch/build default
-    to 0 when absent (e.g. "26.1" -> (26, 1, 0, 0)).
+    Extract (major, minor, patch, hotfix, build) from an OPNsense version,
+    e.g. "OPNsense 26.1.11_10 (amd64)" -> (26, 1, 11, 0, 10),
+    "OPNsense 26.7.11p3 (amd64)" -> (26, 7, 11, 3, 0). patch/hotfix/build
+    default to 0 when absent (e.g. "26.1" -> (26, 1, 0, 0, 0)).
     """
     match = _VERSION_RE.search(version.strip())
     if not match:
         raise ValueError(f"Cannot parse OPNsense version: {version!r}")
-    major, minor, patch, build = match.groups()
-    return (int(major), int(minor), int(patch or 0), int(build or 0))
+    major, minor, patch, hotfix, build = match.groups()
+    return (
+        int(major),
+        int(minor),
+        int(patch or 0),
+        int(hotfix or 0),
+        int(build or 0),
+    )
 
 
 def is_newer_version(current_version: str, target_version: str) -> bool:
@@ -243,8 +268,9 @@ def extract_discovery_facts(units):
     Discovery needs: serial number and software version.
 
     software_version is the bare version substring of opnsense-version's
-    decorated output ("OPNsense 26.1.11_10 (amd64)" -> "26.1.11_10"), build
-    counter included, to exact-match SoftwareVersion.version. serial and
+    decorated output ("OPNsense 26.1.11_10 (amd64)" -> "26.1.11_10",
+    "OPNsense 26.7.11p3 (amd64)" -> "26.7.11p3"), any suffix included, to
+    exact-match SoftwareVersion.version. serial and
     model are the SMBIOS system serial and SKU, None when unavailable and
     always None on VMs (hypervisor-generated values are not device
     identity).
@@ -253,13 +279,9 @@ def extract_discovery_facts(units):
     "model": str | None}.
     """
     unit = units[0]
-    raw = unit["opnsense_version"]
-    match = _VERSION_RE.search(raw)
-    if not match:
-        raise ValueError(f"Cannot parse OPNsense version: {raw!r}")
     return {
         "serial": unit.get("serial"),
-        "software_version": match.group(0),
+        "software_version": extract_version(unit["opnsense_version"]),
         "model": unit.get("model"),
     }
 

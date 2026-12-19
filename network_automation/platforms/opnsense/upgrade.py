@@ -40,9 +40,9 @@ from network_automation.platforms.opnsense.detail_log import open_detail_log
 from network_automation.platforms.opnsense.exceptions import OPNsenseFirmwareError
 from network_automation.platforms.opnsense.info import (
     get_info,
+    extract_version,
     normalize_branch,
     is_newer_branch,
-    is_newer_version,
 )
 from network_automation.platforms.opnsense.progress import ProgressParser
 
@@ -441,7 +441,11 @@ def update(client, *, return_result: bool = False):
         info_after = get_info(client)
         final_version = info_after["units"][0]["opnsense_version"]
         result.metadata["final_version"] = final_version
-        result.metadata["version_changed"] = is_newer_version(current_version, final_version)
+        # Token inequality, not ordering - see the "Version comparison"
+        # note in info.py.
+        result.metadata["version_changed"] = (
+            extract_version(final_version) != extract_version(current_version)
+        )
 
         if result.metadata["version_changed"]:
             result.message = f"Update completed: {current_version} -> {final_version}"

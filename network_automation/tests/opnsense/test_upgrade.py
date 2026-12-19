@@ -645,6 +645,60 @@ def test_update_reports_no_update_needed_when_version_unchanged(
     assert not any("Update completed:" in m for m in info_messages)
 
 
+def _stub_successful_update_run(mocker):
+    mocker.patch(
+        "network_automation.platforms.opnsense.upgrade.firmware.running",
+        side_effect=["ready", "ready"],
+    )
+    mocker.patch(
+        "network_automation.platforms.opnsense.upgrade.firmware.update",
+        return_value="OK",
+    )
+    mocker.patch(
+        "network_automation.platforms.opnsense.upgrade.firmware.status",
+        return_value="***GOT REQUEST***\n...\n***DONE***",
+    )
+
+
+@pytest.mark.parametrize(
+    "current, final",
+    [
+        ("OPNsense 26.7.11p2 (amd64)", "OPNsense 26.7.11p3 (amd64)"),
+        ("OPNsense 26.10.1 (amd64)", "OPNsense 26.10.1p1 (amd64)"),
+        ("OPNsense 26.7.r1 (amd64)", "OPNsense 26.7.r2 (amd64)"),
+        ("OPNsense 26.7.r2 (amd64)", "OPNsense 26.7 (amd64)"),
+    ],
+)
+def test_update_detects_version_suffix_change(
+    monkeypatch, mocker, firmware_client, current, final
+):
+    _stub_lifecycle(monkeypatch, firmware_client)
+    _stub_get_info(monkeypatch, [current, final])
+    _stub_successful_update_run(mocker)
+
+    result = update(firmware_client, return_result=True)
+
+    assert result.metadata["version_changed"] is True
+    assert result.message == f"Update completed: {current} -> {final}"
+
+
+def test_update_reports_no_update_needed_when_hotfix_unchanged(
+    monkeypatch, mocker, firmware_client
+):
+    _stub_lifecycle(monkeypatch, firmware_client)
+    _stub_get_info(
+        monkeypatch, ["OPNsense 26.7.11p3 (amd64)", "OPNsense 26.7.11p3 (amd64)"]
+    )
+    _stub_successful_update_run(mocker)
+
+    result = update(firmware_client, return_result=True)
+
+    assert result.metadata["version_changed"] is False
+    assert result.message == (
+        "Already up to date: OPNsense 26.7.11p3 (amd64). No update was needed."
+    )
+
+
 def test_update_writes_detail_log_with_raw_lines_and_stage_markers_and_overwrites(
     monkeypatch, mocker, firmware_client, tmp_path
 ):

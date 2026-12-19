@@ -376,11 +376,19 @@ def test_is_newer_branch_false_within_same_branch():
 
 
 def test_normalize_version_from_decorated_version():
-    assert normalize_version("OPNsense 26.1.11_10 (amd64)") == (26, 1, 11, 10)
+    assert normalize_version("OPNsense 26.1.11_10 (amd64)") == (26, 1, 11, 0, 10)
 
 
 def test_normalize_version_defaults_patch_and_build_to_zero():
-    assert normalize_version("OPNsense 26.1 (amd64)") == (26, 1, 0, 0)
+    assert normalize_version("OPNsense 26.1 (amd64)") == (26, 1, 0, 0, 0)
+
+
+def test_normalize_version_parses_hotfix_suffix():
+    assert normalize_version("OPNsense 26.7.11p3 (amd64)") == (26, 7, 11, 3, 0)
+
+
+def test_normalize_version_parses_hotfix_and_build_suffix():
+    assert normalize_version("26.7.11p3_2") == (26, 7, 11, 3, 2)
 
 
 def test_normalize_version_raises_when_no_version_found():
@@ -398,6 +406,24 @@ def test_is_newer_version_false_when_unchanged():
     assert not is_newer_version(
         "OPNsense 26.1.11_10 (amd64)", "OPNsense 26.1.11_10 (amd64)"
     )
+
+
+@pytest.mark.parametrize(
+    "current, target",
+    [
+        ("OPNsense 26.7.11p2 (amd64)", "OPNsense 26.7.11p3 (amd64)"),
+        ("OPNsense 26.10.1 (amd64)", "OPNsense 26.10.1p1 (amd64)"),
+        ("OPNsense 26.7.11p3 (amd64)", "OPNsense 26.7.12 (amd64)"),
+    ],
+)
+def test_is_newer_version_true_across_hotfix_suffix(current, target):
+    assert is_newer_version(current, target) is True
+
+
+def test_is_newer_version_false_when_hotfix_unchanged():
+    assert is_newer_version(
+        "OPNsense 26.7.11p3 (amd64)", "OPNsense 26.7.11p3 (amd64)"
+    ) is False
 
 
 # ---------- extract_discovery_facts ----------
@@ -422,6 +448,18 @@ def test_extract_discovery_facts_bare_branch_version():
     units = [{"opnsense_version": "OPNsense 26.1 (amd64)"}]
 
     assert extract_discovery_facts(units)["software_version"] == "26.1"
+
+
+def test_extract_discovery_facts_keeps_hotfix_suffix():
+    units = [{"opnsense_version": "OPNsense 26.7.11p3 (amd64)"}]
+
+    assert extract_discovery_facts(units)["software_version"] == "26.7.11p3"
+
+
+def test_extract_discovery_facts_keeps_unknown_suffix():
+    units = [{"opnsense_version": "OPNsense 26.7.r1 (amd64)"}]
+
+    assert extract_discovery_facts(units)["software_version"] == "26.7.r1"
 
 
 def test_extract_discovery_facts_raises_when_no_version_found():
