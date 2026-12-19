@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 from datetime import datetime, timezone
 
+from network_automation import __version__
+
 
 @dataclass
 class OperationResult:
@@ -23,6 +25,12 @@ class OperationResult:
 
     started_at: datetime | None = None
     finished_at: datetime | None = None
+
+    def __post_init__(self):
+        # Record which library version produced this result. setdefault in
+        # __post_init__ (not a default_factory) so it is also added when a
+        # caller passes its own metadata={...}.
+        self.metadata.setdefault("library_version", __version__)
 
     def mark_started(self):
         self.started_at = datetime.now(timezone.utc)
